@@ -119,21 +119,36 @@ class Helper: NSObject {
         return pId
     }
     
-    static func getPhoto(by photoAsset: PHAsset, in desireSize: CGSize, complete: @escaping (UIImage?) -> Void) -> PHImageRequestID {    
+    static func getPhoto(by photoAsset: PHAsset, in desireSize: CGSize, complete: @escaping (UIImage?) -> Void) -> PHImageRequestID {
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .fast
         options.isSynchronous = false
         options.isNetworkAccessAllowed = true
-        
+
         let manager = PHImageManager.default()
         let newSize = CGSize(width: desireSize.width,
                              height: desireSize.height)
-        
-        let pId = manager.requestImage(for: photoAsset, targetSize: newSize, contentMode: .aspectFit, options: options, resultHandler: { result, _ in
-            complete(result)
+
+        var didComplete = false
+        let lock = NSLock()
+        let finish: (UIImage?) -> Void = { image in
+            lock.lock()
+            let shouldDeliver = !didComplete
+            didComplete = true
+            lock.unlock()
+            if shouldDeliver {
+                complete(image)
+            }
+        }
+
+        let pId = manager.requestImage(for: photoAsset, targetSize: newSize, contentMode: .aspectFit, options: options, resultHandler: { result, info in
+            let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+            if isDegraded && result != nil {
+                return
+            }
+            finish(result)
         })
-        //        manager.cancelImageRequest(pId)
         return pId
     }
     
@@ -150,23 +165,50 @@ class Helper: NSObject {
     }
     
     static func canAccessPhotoLib() -> Bool {
+        if #available(iOS 14, *) {
+            let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            return status == .authorized || status == .limited
+        }
         return PHPhotoLibrary.authorizationStatus() == .authorized
     }
     
     static func openIphoneSetting() {
-        UIApplication.shared.openURL(URL(string: UIApplication.openSettingsURLString)!)
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
     }
     
     static func requestAuthorizationForPhotoAccess(authorized: @escaping () -> Void, rejected: @escaping () -> Void) {
-        PHPhotoLibrary.requestAuthorization { status in
+        let handleStatus: (PHAuthorizationStatus) -> Void = { status in
             DispatchQueue.main.async {
-                if status == .authorized {
+                if #available(iOS 14, *) {
+                    if status == .authorized || status == .limited {
+                        authorized()
+                        return
+                    }
+                } else if status == .authorized {
                     authorized()
-                } else {
-                    rejected()
+                    return
                 }
+                rejected()
             }
         }
+
+        if #available(iOS 14, *) {
+            PHPhotoLibrary.requestAuthorization(for: .readWrite, handler: handleStatus)
+        } else {
+            PHPhotoLibrary.requestAuthorization(handleStatus)
+        }
+    }
+
+    static func activeKeyWindow() -> UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let keyWindow = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) {
+            return keyWindow
+        }
+        if let firstWindow = scenes.flatMap({ $0.windows }).first {
+            return firstWindow
+        }
+        return UIApplication.shared.delegate?.window ?? nil
     }
     
     static func showDialog(in viewController: UIViewController,

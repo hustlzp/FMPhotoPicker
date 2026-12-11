@@ -11,12 +11,26 @@ import UIKit
 class FMPhotoPickerImageCollectionViewLayout: UICollectionViewFlowLayout {
     let numberOfColumns: CGFloat = 3
     let padding: CGFloat = 1
+
+    private var keyWindow: UIWindow? {
+        UIApplication.shared.connectedScenes
+            .filter({ $0.activationState == .foregroundActive })
+            .compactMap({ $0 as? UIWindowScene })
+            .first?
+            .windows
+            .filter({ $0.isKeyWindow })
+            .first
+    }
+
+    private var screenWidth: CGFloat {
+        keyWindow?.frame.width ?? UIScreen.main.bounds.size.width
+    }
     
     override init() {
         super.init()
         self.minimumInteritemSpacing = self.padding
         self.minimumLineSpacing = self.padding
-        let itemSizeW = (UIScreen.main.bounds.size.width - ((self.numberOfColumns - 1) * self.padding)) / numberOfColumns
+        let itemSizeW = (screenWidth - ((self.numberOfColumns - 1) * self.padding)) / numberOfColumns
         self.itemSize = CGSize(width: itemSizeW, height: itemSizeW)
     }
     

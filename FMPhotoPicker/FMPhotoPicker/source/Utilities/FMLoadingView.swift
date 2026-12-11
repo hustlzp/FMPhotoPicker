@@ -35,7 +35,7 @@ class FMLoadingView {
     }
     
     func show() {
-        guard let keyWindow = UIApplication.shared.keyWindow else { return }
+        guard let keyWindow = Helper.activeKeyWindow() else { return }
         
         keyWindow.addSubview(transparentView)
         

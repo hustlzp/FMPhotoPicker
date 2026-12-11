@@ -57,6 +57,7 @@ public class FMPhotoPickerViewController: UIViewController {
     }
 
     private var didCallScrollToBottom = false
+    private var needsPermissionPrompt = false
     
     // MARK: - Init
     public init(config: FMPhotoPickerConfig) {
@@ -74,6 +75,15 @@ public class FMPhotoPickerViewController: UIViewController {
         super.viewDidLayoutSubviews()
     }
     
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+
+        if needsPermissionPrompt {
+            needsPermissionPrompt = false
+            presentPermissionPrompt()
+        }
+    }
+
     public override func loadView() {
         view = UIView()
         view.backgroundColor = .white
@@ -111,25 +121,30 @@ public class FMPhotoPickerViewController: UIViewController {
         if Helper.canAccessPhotoLib() {
             self.fetchPhotos()
         } else {
-            let okAction = UIAlertAction(
-                title: config.strings["permission_button_ok"],
-                style: .default) { (_) in
-                    Helper.requestAuthorizationForPhotoAccess(authorized: self.fetchPhotos, rejected: Helper.openIphoneSetting)
-            }
-
-            let cancelAction = UIAlertAction(
-                title: config.strings["permission_button_cancel"],
-                style: .cancel,
-                handler: nil)
-
-            Helper.showDialog(
-                in: self,
-                okAction: okAction,
-                cancelAction: cancelAction,
-                title: config.strings["permission_dialog_title"],
-                message: config.strings["permission_dialog_message"]
-            )
+            needsPermissionPrompt = true
         }
+    }
+
+    private func presentPermissionPrompt() {
+        let okAction = UIAlertAction(
+            title: config.strings["permission_button_ok"],
+            style: .default) { [weak self] _ in
+                guard let self = self else { return }
+                Helper.requestAuthorizationForPhotoAccess(authorized: self.fetchPhotos, rejected: Helper.openIphoneSetting)
+        }
+
+        let cancelAction = UIAlertAction(
+            title: config.strings["permission_button_cancel"],
+            style: .cancel,
+            handler: nil)
+
+        Helper.showDialog(
+            in: self,
+            okAction: okAction,
+            cancelAction: cancelAction,
+            title: config.strings["permission_dialog_title"],
+            message: config.strings["permission_dialog_message"]
+        )
     }
     
     private func fetchPhotos() {
@@ -155,19 +170,19 @@ public class FMPhotoPickerViewController: UIViewController {
     }
 
     private func scrollToBottom() {
-        if !self.didCallScrollToBottom {
-            let lastIndexPath = IndexPath(item: self.dataSource.numberOfPhotos - 1, section: 0)
-            self.imageCollectionView.scrollToItem(at: lastIndexPath, at: .bottom, animated: false)
-            self.didCallScrollToBottom = true
-        }
+        guard !self.didCallScrollToBottom, let dataSource = self.dataSource, dataSource.numberOfPhotos > 0 else { return }
+        let lastIndexPath = IndexPath(item: dataSource.numberOfPhotos - 1, section: 0)
+        self.imageCollectionView.scrollToItem(at: lastIndexPath, at: .bottom, animated: false)
+        self.didCallScrollToBottom = true
     }
 
     public func updateControlBar() {
-        if self.dataSource.numberOfSelectedPhoto() > 0 {
+        guard let dataSource = self.dataSource else { return }
+        if dataSource.numberOfSelectedPhoto() > 0 {
             self.doneButton.isHidden = false
             if self.config.selectMode == .multiple {
                 self.numberOfSelectedPhotoContainer.isHidden = false
-                self.numberOfSelectedPhoto.text = "\(self.dataSource.numberOfSelectedPhoto())"
+                self.numberOfSelectedPhoto.text = "\(dataSource.numberOfSelectedPhoto())"
             }
         } else {
             self.doneButton.isHidden = true
@@ -176,23 +191,40 @@ public class FMPhotoPickerViewController: UIViewController {
     }
     
     private func processDetermination() {
+        guard let dataSource = self.dataSource else { return }
+        let selectedPhotos = dataSource.getSelectedPhotos()
+        guard !selectedPhotos.isEmpty else { return }
+
         FMLoadingView.shared.show()
-        
-        var dict = [Int: UIImage]()
-        
+
         DispatchQueue.global(qos: .userInitiated).async {
             let multiTask = DispatchGroup()
-            for (index, element) in self.dataSource.getSelectedPhotos().enumerated() {
+            let lock = NSLock()
+            var dict = [Int: UIImage]()
+
+            for (index, element) in selectedPhotos.enumerated() {
                 multiTask.enter()
-                element.requestFullSizePhoto(cropState: .edited, filterState: .edited) {
-                    guard let image = $0 else { return }
-                    dict[index] = image
-                    multiTask.leave()
+                var didLeave = false
+                element.requestFullSizePhoto(cropState: .edited, filterState: .edited) { image in
+                    lock.lock()
+                    let shouldLeave = !didLeave
+                    didLeave = true
+                    if shouldLeave, let image = image {
+                        dict[index] = image
+                    }
+                    lock.unlock()
+
+                    if shouldLeave {
+                        multiTask.leave()
+                    }
                 }
             }
             multiTask.wait()
-            
+
+            lock.lock()
             let result = dict.sorted(by: { $0.key < $1.key }).map { $0.value }
+            lock.unlock()
+
             DispatchQueue.main.async {
                 FMLoadingView.shared.hide()
                 self.delegate?.fmPhotoPickerController(self, didFinishPickingPhotoWith: result)
