@@ -144,8 +144,10 @@ public class FMImageEditorViewController: UIViewController {
         
         super.init(nibName: nil, bundle: nil)
         
-        fmPhotoAsset.requestThumb { image in
-            self.originalThumb = image!
+        fmPhotoAsset.requestThumb { [weak self] image in
+            if let image = image {
+                self?.originalThumb = image
+            }
         }
         
         view.backgroundColor = kBackgroundColor

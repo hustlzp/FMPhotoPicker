@@ -25,9 +25,9 @@ class FMWarningView {
     static let shared = FMWarningView()
     
     private init() {
-        let rootVC = (UIApplication.shared.delegate?.window??.rootViewController)!
+        let initialFrame = Helper.activeKeyWindow()?.bounds ?? UIScreen.main.bounds
         
-        self.containerView = UIView(frame: rootVC.view.frame)
+        self.containerView = UIView(frame: initialFrame)
         self.containerView.backgroundColor = .clear
         self.containerView.isHidden = true
         self.containerView.isUserInteractionEnabled = false
@@ -62,10 +62,11 @@ class FMWarningView {
     
     func showAndAutoHide() {
         if self.animating { return }
+        guard let keyWindow = Helper.activeKeyWindow() else { return }
         
         self.animating = true
-        
-        UIApplication.shared.keyWindow?.addSubview(self.containerView)
+        self.containerView.frame = keyWindow.bounds
+        keyWindow.addSubview(self.containerView)
         self.containerView.isHidden = false
         self.containerView.alpha = 0
         
